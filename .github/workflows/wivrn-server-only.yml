@@ -1,0 +1,91 @@
+name: wivrn-server-only
+
+# Polls the latest release of WiVRn/WiVRn. The PKGBUILD downloads the
+# release tag tarball, so bumping uses the bump-aur action as-is
+# (curl + sha256sum, single sha256sums line), then regenerates .SRCINFO,
+# commits to the mirror, and deploys to AUR via KSX.
+on:
+  schedule:
+    - cron: "30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wivrn-server-only
+  cancel-in-progress: true
+
+jobs:
+  update:
+    outputs:
+      out_of_date: ${{ steps.check.outputs.out_of_date }}
+      version: ${{ steps.check.outputs.version }}
+    runs-on: ubuntu-latest
+    container: archlinux/archlinux:latest
+    steps:
+      - name: Setup
+        run: |
+          pacman -Syu --noconfirm git devtools curl jq openssh
+          sudo useradd -m builder
+          echo "builder ALL=(ALL) NOPASSWD: ALL" | sudo tee -a /etc/sudoers
+          git config --system --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - uses: actions/checkout@v7
+
+      - name: Get latest release
+        id: latest
+        uses: pozetroninc/github-action-get-latest-release@master
+        with:
+          owner: WiVRn
+          repo: WiVRn
+          excludes: prerelease, draft
+
+      - name: Check if out of date
+        id: check
+        run: |
+          ver="${{ steps.latest.outputs.release }}"
+          ver="${ver#v}"
+          cur="$(sed -n 's/^pkgver=//p' "${{ github.workflow }}/PKGBUILD" | tr -d "'\"")"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          [ "$ver" != "$cur" ] && echo "out_of_date=true" >> "$GITHUB_OUTPUT" || echo "out_of_date=false" >> "$GITHUB_OUTPUT"
+
+      - name: Bump
+        if: steps.check.outputs.out_of_date == 'true'
+        uses: ./.github/actions/bump-aur
+        with:
+          version: ${{ steps.check.outputs.version }}
+          url: "https://github.com/WiVRn/WiVRn/archive/refs/tags/v${{ steps.check.outputs.version }}.tar.gz"
+          dir: "${{ github.workflow }}/"
+
+      - name: Commit & push
+        if: steps.check.outputs.out_of_date == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          git config user.name "BlackCherryCat"
+          git config user.email "blackcherry@danwin1210.de"
+          git add "${{ github.workflow }}/PKGBUILD" "${{ github.workflow }}/.SRCINFO"
+          git commit -m "Update to ${{ steps.check.outputs.version }}"
+          git push origin HEAD
+
+  aur_push:
+    needs: update
+    if: needs.update.outputs.out_of_date == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Publish AUR package
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: ${{ github.workflow }}
+          asset_dir: "./${{ github.workflow }}"
+          commit_username: BlackCherryCat
+          commit_email: blackcherry@danwin1210.de
+          ssh_private_key: ${{ secrets.AUR_SSH_KEY }}
+          commit_message: Update to ${{ needs.update.outputs.version }}
+          ssh_keyscan_types: rsa,ecdsa,ed25519

@@ -5,14 +5,21 @@ inputs:
   version:
     required: true
   url:
-    required: true
+    required: false
   dir:
     required: true
+  updpkgsums:
+    # "true": skip the single-file curl/sha256 path and run `updpkgsums` on the
+    # PKGBUILD instead — needed for git sources (b2sums) and multi-file
+    # sha256sums arrays.
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
     - name: Checksum
       id: sha
+      if: ${{ inputs.updpkgsums != 'true' }}
       shell: bash
       run: |
         tmp="$(mktemp)"
@@ -24,5 +31,10 @@ runs:
       run: |
         sudo chown -R builder:builder "${GITHUB_WORKSPACE}"
         sed -i "s/^pkgver=.*/pkgver='${{ inputs.version }}'/" "${{ inputs.dir }}PKGBUILD"
-        sed -i "s/^sha256sums=.*/sha256sums=('${{ steps.sha.outputs.sha }}')/" "${{ inputs.dir }}PKGBUILD"
+        sed -i "s/^pkgrel=.*/pkgrel=1/" "${{ inputs.dir }}PKGBUILD"
+        if [ "${{ inputs.updpkgsums }}" = "true" ]; then
+          sudo -u builder updpkgsums "${{ inputs.dir }}PKGBUILD"
+        else
+          sed -i "s/^sha256sums=.*/sha256sums=('${{ steps.sha.outputs.sha }}')/" "${{ inputs.dir }}PKGBUILD"
+        fi
         sudo -u builder makepkg --printsrcinfo -D ${{ inputs.dir }} > "${{ inputs.dir }}.SRCINFO"
