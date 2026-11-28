@@ -1,0 +1,100 @@
+name: mangowm-wlonly
+
+# Polls the wl-only branch of mangowm/mango for the latest commit whose
+# message is "bump version to X.Y.Z". That commit is the version marker of
+# the wl-only branch, so it is the only thing this package tracks. When it
+# differs from the PKGBUILD stablecommit, bump stablecommit + pkgver,
+# regenerate .SRCINFO, commit to the mirror, and deploy to AUR via KSX.
+on:
+  schedule:
+    - cron: "30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mangowm-wlonly
+  cancel-in-progress: true
+
+jobs:
+  update:
+    outputs:
+      out_of_date: ${{ steps.check.outputs.out_of_date }}
+      version: ${{ steps.check.outputs.version }}
+    runs-on: ubuntu-latest
+    container: archlinux/archlinux:latest
+    steps:
+      - name: Setup
+        run: |
+          pacman -Syu --noconfirm git devtools curl jq openssh
+          sudo useradd -m builder
+          echo "builder ALL=(ALL) NOPASSWD: ALL" | sudo tee -a /etc/sudoers
+          git config --system --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - uses: actions/checkout@v7
+
+      - name: Check if out of date
+        id: check
+        run: |
+          set -euo pipefail
+          resp="$(curl -sfL -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/mangowm/mango/commits?sha=wl-only&per_page=100')"
+          bump="$(printf '%s' "$resp" | jq -r '
+            [ .[] | select(.commit.message | split("\n")[0] | test("^bump version to [0-9]+\\.[0-9]+\\.[0-9]+$")) ]
+            | first | select(. != null) | (.sha, (.commit.message | split("\n")[0] | sub("^bump version to "; "")))')"
+          if [ -z "$bump" ]; then
+            echo "::warning::No 'bump version to' commit found on wl-only; nothing to do."
+            echo "out_of_date=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha="$(sed -n 1p <<< "$bump")"
+          ver="$(sed -n 2p <<< "$bump")"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          cur="$(sed -n 's/^stablecommit=//p' "${{ github.workflow }}/PKGBUILD")"
+          if [ "$sha" != "$cur" ]; then
+            echo "out_of_date=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "out_of_date=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump & commit
+        if: steps.check.outputs.out_of_date == 'true'
+        run: |
+          set -euo pipefail
+          dir="${{ github.workflow }}/"
+          sudo chown -R builder:builder "${GITHUB_WORKSPACE}"
+          sed -i "s/^stablecommit=.*/stablecommit=${{ steps.check.outputs.sha }}/" "${dir}PKGBUILD"
+          sed -i "s/^pkgver=.*/pkgver='${{ steps.check.outputs.version }}'/" "${dir}PKGBUILD"
+          sudo -u builder makepkg --printsrcinfo -D "${dir}" > "${dir}.SRCINFO"
+
+      - name: Commit & push
+        if: steps.check.outputs.out_of_date == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          git add "${{ github.workflow }}/PKGBUILD" "${{ github.workflow }}/.SRCINFO"
+          git commit -m "Update to ${{ steps.check.outputs.version }}"
+          git push origin HEAD
+
+  aur_push:
+    needs: update
+    if: needs.update.outputs.out_of_date == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Publish AUR package
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: ${{ github.workflow }}
+          asset_dir: "./${{ github.workflow }}"
+          commit_username: github-actions[bot]
+          commit_email: 41898282+github-actions[bot]@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_SSH_KEY }}
+          commit_message: Update to ${{ needs.update.outputs.version }}
+          ssh_keyscan_types: rsa,ecdsa,ed25519
