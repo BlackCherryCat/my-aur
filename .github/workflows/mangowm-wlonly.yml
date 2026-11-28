@@ -73,6 +73,8 @@ jobs:
         if: steps.check.outputs.out_of_date == 'true'
         working-directory: ${{ github.workspace }}
         run: |
+          git config user.name "BlackCherryCat"
+          git config user.email "blackcherry@danwin1210.de"
           git add "${{ github.workflow }}/PKGBUILD" "${{ github.workflow }}/.SRCINFO"
           git commit -m "Update to ${{ steps.check.outputs.version }}"
           git push origin HEAD
@@ -93,8 +95,8 @@ jobs:
         with:
           pkgname: ${{ github.workflow }}
           asset_dir: "./${{ github.workflow }}"
-          commit_username: github-actions[bot]
-          commit_email: 41898282+github-actions[bot]@users.noreply.github.com
+          commit_username: BlackCherryCat
+          commit_email: blackcherry@danwin1210.de
           ssh_private_key: ${{ secrets.AUR_SSH_KEY }}
           commit_message: Update to ${{ needs.update.outputs.version }}
           ssh_keyscan_types: rsa,ecdsa,ed25519
