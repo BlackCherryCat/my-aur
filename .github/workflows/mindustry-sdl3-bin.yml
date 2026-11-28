@@ -14,15 +14,12 @@ name: mindustry-sdl3-bin
 # pushing would re-trigger this workflow and race/cancel this run before the
 # KSX deploy step runs. KSX reads the PKGBUILD from the working tree here.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
   schedule:
     # safety net: if the jar release asset was deleted, rebuild + republish +
     # redeploy; otherwise reuse the existing asset (KSX skips the AUR commit
     # when nothing changed).
-    - cron: '0 6 * * *'
+    - cron: "0 6 * * *"
 
 permissions:
   contents: write
@@ -67,7 +64,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Prepare source (clone v<ver> + apply patches)
         if: steps.check.outputs.skip != 'true'
