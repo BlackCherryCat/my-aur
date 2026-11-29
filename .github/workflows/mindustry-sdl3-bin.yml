@@ -10,9 +10,10 @@ name: mindustry-sdl3-bin
 # uploads the .pkg.tar to AUR (skips the commit when nothing changed).
 #
 # Everything is one job so the deploy sees the jar that was just published.
-# The PKGBUILD jar sha256sums are updated in the working tree (NOT pushed):
-# pushing would re-trigger this workflow and race/cancel this run before the
-# KSX deploy step runs. KSX reads the PKGBUILD from the working tree here.
+# If the upstream release is ahead of pkgver, the working-tree PKGBUILD is
+# bumped before the build and PKGBUILD + .SRCINFO are synced, committed and
+# pushed only after the KSX deploy (this workflow has no push trigger, so
+# that cannot re-trigger it). KSX reads the PKGBUILD from the working tree.
 on:
   workflow_dispatch:
   schedule:
@@ -33,6 +34,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream Mindustry release
+        id: upstream
+        shell: bash
+        working-directory: mindustry-sdl3-bin
+        run: |
+          set -euo pipefail
+          cur="$(grep -m1 '^pkgver=' PKGBUILD | cut -d= -f2 | tr -d ' ')"
+          latest="$(curl -sfL https://api.github.com/repos/Anuken/Mindustry/releases/latest | jq -r .tag_name)"
+          latest="${latest#v}"
+          echo "old=${cur}" >> "$GITHUB_OUTPUT"
+          if [ "$latest" != "$cur" ]; then
+            sed -i "s/^pkgver=.*/pkgver=${latest}/" PKGBUILD
+            echo "::notice::Upstream Mindustry is at v${latest}; bumping pkgver ${cur} -> ${latest}."
+          fi
 
       - name: Read pkgver from PKGBUILD
         id: pkgver
@@ -129,6 +147,22 @@ jobs:
           jar_sha="${{ steps.sha.outputs.sha256 }}"
           sed -i "/^sha256sums=/s|.*|sha256sums=('${jar_sha}'   # mindustry-sdl3-bin-${ver}.jar (compiled SDL3, published as a release asset)|" PKGBUILD
 
+      - name: Sync .SRCINFO with PKGBUILD
+        shell: bash
+        working-directory: mindustry-sdl3-bin
+        run: |
+          set -euo pipefail
+          ver="${{ steps.pkgver.outputs.pkgver }}"
+          old="${{ steps.upstream.outputs.old }}"
+          jar_sha="${{ steps.sha.outputs.sha256 }}"
+          # .SRCINFO must mirror PKGBUILD: its version strings and the jar
+          # sha (first sha256sums entry = first source = the jar).
+          if [ "$old" != "$ver" ]; then
+            esc="${old//./\\.}"
+            sed -i "s|${esc}|${ver}|g" .SRCINFO
+          fi
+          sed -i "0,/^[[:space:]]*sha256sums = /s/sha256sums = .*/sha256sums = ${jar_sha}/" .SRCINFO
+
       - name: Publish AUR package (KSX github-actions-deploy-aur)
         uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
         with:
@@ -141,3 +175,25 @@ jobs:
           ssh_keyscan_types: rsa,ecdsa,ed25519
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Commit PKGBUILD + .SRCINFO if changed
+        shell: bash
+        working-directory: mindustry-sdl3-bin
+        run: |
+          set -euo pipefail
+          ver="${{ steps.pkgver.outputs.pkgver }}"
+          old="${{ steps.upstream.outputs.old }}"
+          if git diff --quiet; then
+            echo "::notice::Nothing to commit; working tree already matches."
+            exit 0
+          fi
+          git add PKGBUILD .SRCINFO
+          if [ "$old" = "$ver" ]; then
+            git commit -m "Refresh mindustry jar sha256sums"
+          else
+            git commit -m "Update to ${ver}"
+          fi
+          # The vrcx workflow may have pushed in between checkout and now.
+          git fetch origin
+          git rebase origin/main
+          git push origin HEAD
