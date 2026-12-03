@@ -29,6 +29,10 @@ runs:
     - name: Update files
       shell: bash
       run: |
+        if [ "${{ inputs.updpkgsums }}" = "true" ]; then
+          # updpkgsums is not in devtools; pacman-contrib provides it.
+          sudo pacman -S --noconfirm pacman-contrib
+        fi
         sudo chown -R builder:builder "${GITHUB_WORKSPACE}"
         sed -i "s/^pkgver=.*/pkgver='${{ inputs.version }}'/" "${{ inputs.dir }}PKGBUILD"
         sed -i "s/^pkgrel=.*/pkgrel=1/" "${{ inputs.dir }}PKGBUILD"
