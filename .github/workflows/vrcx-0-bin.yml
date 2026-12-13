@@ -43,7 +43,7 @@ jobs:
         run: |
           ver="${{ steps.latest.outputs.release }}"
           ver="${ver#v}"
-          cur="$(sed -n "s/^pkgver='//p" "${{ github.workflow }}/PKGBUILD" | sed "s/'\$//")"
+          cur="$(sed -n 's/^pkgver=//p' "${{ github.workflow }}/PKGBUILD" | tr -d "'\"")"
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           [ "$ver" != "$cur" ] && echo "out_of_date=true" >> "$GITHUB_OUTPUT" || echo "out_of_date=false" >> "$GITHUB_OUTPUT"
 

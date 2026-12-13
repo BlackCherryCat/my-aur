@@ -34,7 +34,7 @@ runs:
           sudo pacman -S --noconfirm pacman-contrib
         fi
         sudo chown -R builder:builder "${GITHUB_WORKSPACE}"
-        sed -i "s/^pkgver=.*/pkgver='${{ inputs.version }}'/" "${{ inputs.dir }}PKGBUILD"
+        sed -i "s/^pkgver=.*/pkgver=${{ inputs.version }}/" "${{ inputs.dir }}PKGBUILD"
         sed -i "s/^pkgrel=.*/pkgrel=1/" "${{ inputs.dir }}PKGBUILD"
         if [ "${{ inputs.updpkgsums }}" = "true" ]; then
           sudo -u builder updpkgsums "${{ inputs.dir }}PKGBUILD"
